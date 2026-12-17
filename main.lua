@@ -66,18 +66,6 @@ function Pins:page(p)
     end
     return p.page
 end
-function Pins:track()
-    if not self.active or self.state.back then return end
-    local n=self.ui:getCurrentPage()
-    if not n or n<1 then return end
-    local old=self.state.far
-    if not old or n>self:page(old) then
-        self.state.far=self:here()
-    elseif self.ui.rolling and self.ui.view.view_mode=="scroll" and n==self:page(old) and old.xp then
-        local d=self.ui.document
-        if d:getCurrentPos()>(d:getPosFromXPointer(old.xp) or 0) then self.state.far=self:here() end
-    end
-end
 function Pins:go(p)
     local ok=false
     if p.xp and self.ui.rolling then
@@ -90,15 +78,22 @@ function Pins:go(p)
     refresh()
 end
 function Pins:review(p)
-    self:track()
-    if not self.state.back then self.state.back=self:here() end
+    local origin = self:here()
+    local pagemap = self.ui.pagemap
+    if pagemap and pagemap:wantsPageLabels() then
+        local page_label = pagemap:getCurrentPageLabel(true)
+        if page_label ~= nil and page_label ~= "" then
+            origin.label = tostring(page_label)
+        end
+    end
+    self.state.back = origin
     self:go(p)
 end
-function Pins:resume(original)
-    local dest=(not original and self.state.far) or self.state.back
+function Pins:resume()
+    local dest = self.state.back
     if dest then
         self:go(dest)
-        self.state.back=nil
+        self.state.back = nil
         refresh()
     end
 end
@@ -111,15 +106,19 @@ function Pins:geometry(viewer)
     local r=place(self.pos,w,h,W-w-s(7),H-footer-h-s(4))
     local arrow
     if self.state.back and not viewer then
-        r.x=max(h+s(4),r.x)
-        arrow={x=r.x-h-s(3),y=r.y,w=h,h=h}
+        local back = self.state.back
+        local page = back.label or tostring(back.page)
+        local page_width = min(floor(W * 0.38), s(15 + 9 * #page))
+        local gap = s(3)
+        local width = page_width + h
+        r.x = max(width + gap, r.x)
+        arrow = { x = r.x - width - gap, y = r.y, w = width, h = h,
+                  page = page, page_width = page_width }
     end
     return r,arrow
 end
 function Pins:paint(bb,viewer)
-    if not self.active then return end
-    if not viewer then self:track() end
-    if self.hidden then return end
+    if not self.active or self.hidden then return end
     local r,a=self:geometry(viewer)
     local start=a and a.x or r.x
     local width=r.x+r.w-start
@@ -131,7 +130,10 @@ function Pins:paint(bb,viewer)
     self.patch_x,self.patch_y=start,r.y
     if a then
         box(bb,a)
-        local x,y=a.x+floor(a.w/2),a.y+floor(a.h/2)
+        local inset = s(3)
+        label(bb, a.page, a.x + inset, a.y, a.page_width - inset, a.h, 16)
+        local x = a.x + a.page_width + floor(a.h / 2)
+        local y = a.y + floor(a.h / 2)
         bb:paintRect(x-s(6),y-s(1),s(13),s(2),black)
         for i=0,s(6) do
             bb:paintRect(x-s(7)+i,y-i,s(2),s(2),black)
@@ -246,12 +248,12 @@ function Pins:gesture(g,viewer)
             self.pos=shifted(r,from,p)
             G_reader_settings:saveSetting("floatingpins_position",self.pos)
             refresh()
-        elseif from.arrow then self:resume(true)
+        elseif from.arrow then self:resume()
         else self:capture(viewer) end
         return true
     elseif t=="tap" then
         self.holding=nil
-        if inside(a,p) then self:resume(false); return true end
+        if inside(a,p) then self:resume(); return true end
         if inside(r,p) then self:open(viewer); return true end
     elseif t=="touch" then self.holding=nil end
 end
@@ -401,7 +403,7 @@ function Pins:addToMainMenu(menu)
                 refresh()
              end},
             {text="操作说明",callback=function()
-                UI:show(Info:new{text="长按图钉，松手固定页面或插图。按住拖动可调整位置。\n\n轻点图钉查看，左右滑动切换，点图放大，长按图跳回原页。\n\n点左箭头回最远页，长按箭头回到离开的位置。"})
+                UI:show(Info:new{text="长按图钉，松手固定页面或插图。按住拖动可调整位置。\n\n轻点图钉查看，左右滑动切换，点图放大，长按图跳回原页。\n\n箭头左侧显示本次跳转前的页码。点箭头返回该页。"})
              end},
         },
     }
